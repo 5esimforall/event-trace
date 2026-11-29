@@ -5,10 +5,11 @@
   "scripts": {
     "test": "node --test tests/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "check": "node tools/check-lang.mjs && node tools/check-syntax.mjs && npm run typecheck",
+    "check": "node tools/check-lang.mjs && node tools/check-syntax.mjs && tsc --noEmit",
     "package": "node tools/package.mjs"
   },
   "devDependencies": {
+    "fvtt-types": "github:5esimforall/fvtt-types-v13#v13.351.1",
     "jsdom": "^31.0.1",
     "typescript": "^7.0.2"
   }

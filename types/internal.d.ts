@@ -121,10 +121,20 @@ export interface TraceWindowEnvironment {
   worldId: () => string;
 }
 
+export interface CombatSnapshotSource {
+  id?: string | null;
+  started?: boolean;
+  round?: number | null;
+  turn?: number | null;
+  visible?: boolean;
+  combatant?: { name?: string | null; visible?: boolean } | null;
+  turns?: Array<{ name?: string | null; visible?: boolean }>;
+}
+
 export interface FoundryDocumentLike {
-  id?: string;
+  id?: string | null;
   uuid?: string;
-  name?: string;
+  name?: string | null;
   documentName?: string;
   visible?: boolean;
   isOwner?: boolean;
@@ -133,15 +143,15 @@ export interface FoundryDocumentLike {
   isContentVisible?: boolean;
   isRoll?: boolean;
   key?: string;
-  user?: string | { id?: string } | null;
+  user?: string | { id?: string | null } | null;
   parent?: FoundryDocumentLike | null;
   actor?: FoundryDocumentLike | null;
   token?: FoundryDocumentLike | null;
   delta?: FoundryDocumentLike | null;
   syntheticActor?: FoundryDocumentLike | null;
   _source?: Record<string, unknown>;
-  sheet?: { render: (force?: boolean) => unknown } | null;
-  object?: { center?: { x: number; y: number }; control?: () => unknown } | null;
+  sheet?: { render: (force?: boolean) => unknown } | foundry.appv1.api.Application.Any | foundry.applications.api.DocumentSheetV2.Any | null;
+  object?: { center?: { x: number; y: number }; control?: (options?: Record<string, unknown>) => unknown } | null;
   rolls?: unknown[];
   content?: string;
   flavor?: string;
@@ -151,10 +161,10 @@ export interface FoundryDocumentLike {
 export interface FoundryModuleLike {
   id: string;
   title?: string;
-  version?: string;
+  version?: string | null;
   active?: boolean;
   api?: Record<string, unknown> & {
-    open?: (arg?: unknown) => unknown;
+    open?: (arg?: Record<string, unknown>) => unknown;
     focusMessage?: (messageId: string) => unknown;
     openDetails?: (messageId: string) => unknown;
     registerAction?: (config: unknown) => unknown;

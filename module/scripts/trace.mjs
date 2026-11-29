@@ -214,7 +214,7 @@ export function normalizeFilter(raw) {
     return filter;
   }
 
-  if (typeof input.kind === "string" && EVENT_KINDS.includes(/** @type {any} */ (input.kind))) {
+  if (typeof input.kind === "string" && /** @type {readonly string[]} */ (EVENT_KINDS).includes(input.kind)) {
     filter.kind = /** @type {import('../../types/api.d.ts').EventKind} */ (input.kind);
   }
   const uuid = nonEmptyString(input.uuid);
@@ -243,7 +243,7 @@ export function notificationSignature(level, text) {
 
 /**
  * Snapshot active combat state if combat has started (or round > 0) and is visible.
- * @param {{ combat?: any, combats?: { active?: any } } | null | undefined} gameLike
+ * @param {{ combat?: import('../../types/internal.d.ts').CombatSnapshotSource | null, combats?: { active?: import('../../types/internal.d.ts').CombatSnapshotSource | null } } | null | undefined} gameLike
  * @param {{ isGM?: boolean }} [options]
  * @returns {import('../../types/api.d.ts').TraceCombatSnapshot | null}
  */

@@ -35,12 +35,13 @@ class ApplicationV2 {
       document.body.append(frame);
     }
     const content = this.element.querySelector(".window-content");
-    this._replaceHTML(this._renderHTML({}, {}), content, {});
+    const result = await this._renderHTML({}, {});
+    this._replaceHTML(result, content, {});
     this.rendered = true;
     await this._onRender({}, {});
     return this;
   }
-  _renderHTML() { return document.createElement("div"); }
+  async _renderHTML() { return document.createElement("div"); }
   _replaceHTML(result, content) { content.replaceChildren(result); }
   async _onRender() {}
   _onClose() {}

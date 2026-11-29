@@ -36,13 +36,13 @@ class ApplicationV2 {
       document.body.append(frame);
     }
     const content = this.element.querySelector(".window-content");
-    const result = this._renderHTML({}, {isFirstRender: true});
+    const result = await this._renderHTML({}, {isFirstRender: true});
     this._replaceHTML(result, content, {});
     this.rendered = true;
     await this._onRender({}, {isFirstRender: true});
     return this;
   }
-  _renderHTML() { return document.createElement("div"); }
+  async _renderHTML() { return document.createElement("div"); }
   _replaceHTML(result, content) { content.replaceChildren(result); }
   async _onRender() {}
   _onClose() {}

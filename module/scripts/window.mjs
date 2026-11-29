@@ -75,13 +75,21 @@ function icon(iconClass) {
 export function createDefaultWindowEnvironment() {
   return {
     localize: (key, data) => {
-      if (!globalThis.game?.i18n) return key;
-      return data ? globalThis.game.i18n.format(key, data) : globalThis.game.i18n.localize(key);
+      const g = typeof game !== "undefined" ? game : undefined;
+      if (!g?.i18n) return key;
+      if (!data) return g.i18n.localize(key);
+      /** @type {Record<string, string>} */
+      const formatted = {};
+      for (const [k, v] of Object.entries(data)) {
+        formatted[k] = String(v ?? "");
+      }
+      return g.i18n.format(key, formatted);
     },
-    lang: () => globalThis.game?.i18n?.lang ?? "en",
-    isGM: () => Boolean(globalThis.game?.user?.isGM),
+    lang: () => (typeof game !== "undefined" ? game?.i18n?.lang : undefined) ?? "en",
+    isGM: () => Boolean(typeof game !== "undefined" ? game?.user?.isGM : false),
     getSelectedTarget: () => {
-      const controlled = globalThis.canvas?.tokens?.controlled;
+      const c = typeof canvas !== "undefined" ? canvas : undefined;
+      const controlled = c?.tokens?.controlled;
       if (Array.isArray(controlled) && controlled.length > 0) {
         const token = controlled[0];
         const uuid = token?.actor?.uuid ?? token?.document?.uuid ?? null;
@@ -89,14 +97,16 @@ export function createDefaultWindowEnvironment() {
           return {uuid, label: token?.actor?.name ?? token?.document?.name ?? uuid};
         }
       }
-      const char = globalThis.game?.user?.character;
+      const g = typeof game !== "undefined" ? game : undefined;
+      const char = g?.user?.character;
       if (char?.uuid) return {uuid: char.uuid, label: char.name ?? char.uuid};
       return null;
     },
     fromUuidSync: uuid => {
-      if (typeof globalThis.fromUuidSync !== "function" || !uuid) return null;
+      const fn = typeof fromUuidSync === "function" ? fromUuidSync : undefined;
+      if (!fn || !uuid) return null;
       try {
-        return globalThis.fromUuidSync(uuid) ?? null;
+        return /** @type {import('../../types/internal.d.ts').FoundryDocumentLike | null} */ (fn(uuid) ?? null);
       } catch {
         return null;
       }
@@ -104,10 +114,12 @@ export function createDefaultWindowEnvironment() {
     locateToken: uuid => {
       if (!uuid) return false;
       try {
-        const doc = typeof globalThis.fromUuidSync === "function" ? globalThis.fromUuidSync(uuid) : null;
-        const tokenObj = doc?.object ?? (doc?.id ? globalThis.canvas?.tokens?.get?.(doc.id) : null);
-        if (tokenObj?.center && typeof globalThis.canvas?.animatePan === "function") {
-          void globalThis.canvas.animatePan({x: tokenObj.center.x, y: tokenObj.center.y});
+        const fn = typeof fromUuidSync === "function" ? fromUuidSync : undefined;
+        const doc = /** @type {import('../../types/internal.d.ts').FoundryDocumentLike | null} */ (fn ? fn(uuid) : null);
+        const c = typeof canvas !== "undefined" ? canvas : undefined;
+        const tokenObj = doc?.object ?? (doc?.id ? c?.tokens?.get?.(doc.id) : null);
+        if (tokenObj?.center && typeof c?.animatePan === "function") {
+          void c.animatePan({x: tokenObj.center.x, y: tokenObj.center.y});
           tokenObj.control?.({releaseOthers: true});
           return true;
         }
@@ -116,7 +128,7 @@ export function createDefaultWindowEnvironment() {
       }
       return false;
     },
-    getPeer: id => globalThis.game?.modules?.get?.(id) ?? null,
+    getPeer: id => (typeof game !== "undefined" ? game?.modules?.get?.(id) ?? null : null),
     focusNativeMessage: messageId => {
       if (!messageId || typeof globalThis.document?.querySelector !== "function") return false;
       const escape = globalThis.CSS?.escape ?? (v => String(v));
@@ -126,13 +138,14 @@ export function createDefaultWindowEnvironment() {
       return true;
     },
     saveJsonFile: (data, filename) => {
-      if (typeof globalThis.foundry?.utils?.saveDataToFile === "function") {
-        globalThis.foundry.utils.saveDataToFile(data, "application/json", filename);
+      const f = typeof foundry !== "undefined" ? foundry : undefined;
+      if (typeof f?.utils?.saveDataToFile === "function") {
+        f.utils.saveDataToFile(data, "application/json", filename);
         return true;
       }
       return false;
     },
-    worldId: () => globalThis.game?.world?.id ?? "world"
+    worldId: () => (typeof game !== "undefined" ? game?.world?.id : undefined) ?? "world"
   };
 }
 
@@ -213,8 +226,13 @@ function eventMessageId(event) {
   return null;
 }
 
-/** @type {typeof FoundryApplicationV2} */
-const ApplicationV2Base = /** @type {any} */ (globalThis.foundry?.applications?.api?.ApplicationV2 ?? class {});
+const ApplicationV2Base = /** @type {typeof foundry.applications.api.ApplicationV2} */ (
+  /** @type {unknown} */ (
+    typeof foundry !== "undefined" && foundry?.applications?.api?.ApplicationV2
+      ? foundry.applications.api.ApplicationV2
+      : class {}
+  )
+);
 
 export class TraceWindow extends ApplicationV2Base {
   static DEFAULT_OPTIONS = {
@@ -245,14 +263,25 @@ export class TraceWindow extends ApplicationV2Base {
   #unsubscribe = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   #refreshTimer = null;
-  /** @type {Record<string, any> | null} */
+  /** @type {{
+   *   shell: HTMLElement,
+   *   filters: HTMLElement,
+   *   moduleSelect: HTMLSelectElement,
+   *   search: HTMLInputElement,
+   *   clearQuery: HTMLButtonElement,
+   *   statusText: HTMLElement,
+   *   chips: HTMLElement,
+   *   workspace: HTMLElement,
+   *   timeline: HTMLElement,
+   *   detail: HTMLElement
+   * } | null} */
   #els = null;
   /** @type {import('../../types/internal.d.ts').TraceClock} */
   #clock;
   #renderCount = 0;
 
   /**
-   * @param {Record<string, unknown> & {
+   * @param {foundry.applications.api.ApplicationV2.DefaultOptions & {
    *   store?: import('./store.mjs').TraceStore,
    *   env?: Partial<import('../../types/internal.d.ts').TraceWindowEnvironment>,
    *   filter?: import('../../types/api.d.ts').TraceFilter
@@ -304,11 +333,11 @@ export class TraceWindow extends ApplicationV2Base {
   /**
    * Build the root shell DOM directly (no Handlebars templates).
    * @override
-   * @param {Record<string, unknown>} _context
-   * @param {Record<string, unknown>} _options
-   * @returns {HTMLElement}
+   * @param {foundry.applications.api.ApplicationV2.RenderContext} _context
+   * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} _options
+   * @returns {Promise<HTMLElement>}
    */
-  _renderHTML(_context, _options) {
+  async _renderHTML(_context, _options) {
     const shell = this.#buildShell();
     this.#els = this.#collectElements(shell);
     return shell;
@@ -317,19 +346,21 @@ export class TraceWindow extends ApplicationV2Base {
   /**
    * Mount the built DOM element into Foundry's window content container.
    * @override
-   * @param {HTMLElement} result
+   * @param {unknown} result
    * @param {HTMLElement} content
-   * @param {Record<string, unknown>} _options
+   * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} _options
    */
   _replaceHTML(result, content, _options) {
-    content.replaceChildren(result);
+    if (result && (typeof HTMLElement === "undefined" || result instanceof HTMLElement)) {
+      content.replaceChildren(/** @type {HTMLElement} */ (result));
+    }
   }
 
   /**
    * Wire event listeners, mark unread events read, and subscribe to live store updates while open.
    * @override
-   * @param {Record<string, unknown>} context
-   * @param {Record<string, unknown>} options
+   * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderContext>} context
+   * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} options
    */
   async _onRender(context, options) {
     await super._onRender(context, options);
@@ -352,10 +383,10 @@ export class TraceWindow extends ApplicationV2Base {
   /**
    * Detach store subscription and timers immediately on close so closed windows incur zero DOM work.
    * @override
-   * @param {Record<string, unknown>} [options]
+   * @param {import('fvtt-types/utils').DeepPartial<foundry.applications.api.ApplicationV2.RenderOptions>} [options]
    */
   _onClose(options) {
-    super._onClose?.(options);
+    super._onClose?.(options ?? {});
     if (this.#refreshTimer !== null) {
       clearTimeout(this.#refreshTimer);
       this.#refreshTimer = null;
@@ -467,21 +498,20 @@ export class TraceWindow extends ApplicationV2Base {
 
   /**
    * @param {HTMLElement} root
-   * @returns {Record<string, any>}
    */
   #collectElements(root) {
-    const shell = root.classList.contains("et-shell") ? root : (root.querySelector(".et-shell") ?? root);
+    const shell = root.classList.contains("et-shell") ? root : /** @type {HTMLElement} */ (root.querySelector(".et-shell") ?? root);
     return {
       shell,
-      filters: shell.querySelector(".et-filters"),
-      moduleSelect: shell.querySelector('[data-trace-filter="module"]'),
-      search: shell.querySelector('[data-trace-filter="query"]'),
-      clearQuery: shell.querySelector('[data-trace-action="clear-query"]'),
-      statusText: shell.querySelector(".et-status-text"),
-      chips: shell.querySelector(".et-chips"),
-      workspace: shell.querySelector(".et-workspace"),
-      timeline: shell.querySelector(".et-timeline"),
-      detail: shell.querySelector(".et-detail")
+      filters: /** @type {HTMLElement} */ (shell.querySelector(".et-filters")),
+      moduleSelect: /** @type {HTMLSelectElement} */ (shell.querySelector('[data-trace-filter="module"]')),
+      search: /** @type {HTMLInputElement} */ (shell.querySelector('[data-trace-filter="query"]')),
+      clearQuery: /** @type {HTMLButtonElement} */ (shell.querySelector('[data-trace-action="clear-query"]')),
+      statusText: /** @type {HTMLElement} */ (shell.querySelector(".et-status-text")),
+      chips: /** @type {HTMLElement} */ (shell.querySelector(".et-chips")),
+      workspace: /** @type {HTMLElement} */ (shell.querySelector(".et-workspace")),
+      timeline: /** @type {HTMLElement} */ (shell.querySelector(".et-timeline")),
+      detail: /** @type {HTMLElement} */ (shell.querySelector(".et-detail"))
     };
   }
 
@@ -535,7 +565,7 @@ export class TraceWindow extends ApplicationV2Base {
       if (kindBtn) {
         const kind = kindBtn.dataset.traceKind;
         if (kind === "all") delete this.#filter.kind;
-        else if (EVENT_KINDS.includes(/** @type {any} */ (kind))) {
+        else if (kind && /** @type {readonly string[]} */ (EVENT_KINDS).includes(kind)) {
           this.#filter.kind = /** @type {import('../../types/api.d.ts').EventKind} */ (kind);
         }
         this.#refreshAll();
@@ -756,7 +786,7 @@ export class TraceWindow extends ApplicationV2Base {
     const els = this.#els;
     if (!els) return;
     const activeKind = this.#filter.kind ?? "all";
-    for (const btn of els.filters.querySelectorAll("[data-trace-kind]")) {
+    for (const btn of /** @type {NodeListOf<HTMLElement>} */ (els.filters.querySelectorAll("[data-trace-kind]"))) {
       const kind = btn.dataset.traceKind;
       const isActive = kind === activeKind;
       btn.classList.toggle("is-active", isActive);

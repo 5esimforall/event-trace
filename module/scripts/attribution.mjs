@@ -252,15 +252,15 @@ export function userAttribution(label = "user", hookName) {
  * without altering native Foundry return values or `Hooks.off` function-reference removal.
  */
 export class HookAttributionRegistry {
-  /** @type {HooksStatic | null} */
+  /** @type {typeof Hooks | null} */
   #hooks = null;
-  /** @type {HooksStatic["on"] | null} */
+  /** @type {(typeof Hooks)["on"] | null} */
   #origOn = null;
-  /** @type {HooksStatic["once"] | null} */
+  /** @type {(typeof Hooks)["once"] | null} */
   #origOnce = null;
-  /** @type {HooksStatic["off"] | null} */
+  /** @type {(typeof Hooks)["off"] | null} */
   #origOff = null;
-  /** @type {HooksStatic["call"] | null} */
+  /** @type {(typeof Hooks)["call"] | null} */
   #origCall = null;
 
   /** @type {Map<number, import('../../types/api.d.ts').EventAttribution>} */
@@ -323,10 +323,10 @@ export class HookAttributionRegistry {
 
   /**
    * Install wrappers onto `Hooks` (idempotent for the same `Hooks` object).
-   * @param {HooksStatic} [hooksObj]
+   * @param {typeof Hooks} [hooksObj]
    * @returns {this}
    */
-  install(hooksObj = globalThis.Hooks) {
+  install(hooksObj = typeof Hooks !== "undefined" ? Hooks : undefined) {
     if (!hooksObj || typeof hooksObj.on !== "function" || typeof hooksObj.off !== "function") {
       return this;
     }
@@ -339,21 +339,41 @@ export class HookAttributionRegistry {
     const origOff = hooksObj.off;
     const origCall = typeof hooksObj.call === "function" ? hooksObj.call : null;
 
+    const invokeOn = /** @type {(this: typeof Hooks, hook: string, fn: (...args: unknown[]) => unknown, options?: Hooks.OnOptions) => number} */ (
+      /** @type {unknown} */ (origOn)
+    );
+    const invokeOnce = /** @type {((this: typeof Hooks, hook: string, fn: (...args: unknown[]) => unknown) => number) | null} */ (
+      /** @type {unknown} */ (origOnce)
+    );
+    const invokeOff = /** @type {(this: typeof Hooks, hook: string, fnOrId: number | ((...args: unknown[]) => unknown)) => void} */ (
+      /** @type {unknown} */ (origOff)
+    );
+    const invokeCall = /** @type {((this: typeof Hooks, hook: string, ...args: unknown[]) => boolean) | null} */ (
+      /** @type {unknown} */ (origCall)
+    );
+
     this.#hooks = hooksObj;
     this.#origOn = origOn;
     this.#origOnce = origOnce;
     this.#origOff = origOff;
     this.#origCall = origCall;
 
-    hooksObj.on = /** @type {HooksStatic["on"]} */ (/** @this {HooksStatic} */ function(hook, fn, options) {
+    /**
+     * @this {typeof Hooks}
+     * @param {string} hook
+     * @param {(...args: unknown[]) => unknown} fn
+     * @param {Hooks.OnOptions} [options]
+     * @returns {number}
+     */
+    const wrappedOn = function(hook, fn, options) {
       if (typeof fn !== "function") {
-        return origOn.call(this, hook, fn, options);
+        return invokeOn.call(this, hook, fn, options);
       }
 
       // If `Hooks.once` already wrapped this function and delegated to `this.on`, pass straight through.
       const existingWrappedMeta = registry.#wrappedToMeta.get(fn);
       if (existingWrappedMeta) {
-        const id = origOn.call(this, hook, fn, options);
+        const id = invokeOn.call(this, hook, fn, options);
         if (typeof id === "number") registry.#idToMeta.set(id, existingWrappedMeta);
         return id;
       }
@@ -367,7 +387,7 @@ export class HookAttributionRegistry {
 
       if (isCancelableHook(hookName)) {
         const entry = registry.#createWrappedEntry(hookName, fn, meta, Boolean(options?.once));
-        const id = origOn.call(this, hook, entry.wrappedFn, options);
+        const id = invokeOn.call(this, hook, entry.wrappedFn, options);
         if (typeof id === "number") {
           entry.id = id;
           registry.#idToMeta.set(id, meta);
@@ -376,15 +396,22 @@ export class HookAttributionRegistry {
         return id;
       }
 
-      const id = origOn.call(this, hook, fn, options);
+      const id = invokeOn.call(this, hook, fn, options);
       if (typeof id === "number") registry.#idToMeta.set(id, meta);
       return id;
-    });
+    };
+    hooksObj.on = /** @type {(typeof Hooks)["on"]} */ (/** @type {unknown} */ (wrappedOn));
 
-    if (origOnce) {
-      hooksObj.once = /** @type {HooksStatic["once"]} */ (/** @this {HooksStatic} */ function(hook, fn) {
+    if (invokeOnce) {
+      /**
+       * @this {typeof Hooks}
+       * @param {string} hook
+       * @param {(...args: unknown[]) => unknown} fn
+       * @returns {number}
+       */
+      const wrappedOnce = function(hook, fn) {
         if (typeof fn !== "function") {
-          return origOnce.call(this, hook, fn);
+          return invokeOnce.call(this, hook, fn);
         }
         const hookName = String(hook);
         const meta = registry.#captureAttribution(hookName, fn);
@@ -392,7 +419,7 @@ export class HookAttributionRegistry {
 
         if (isCancelableHook(hookName)) {
           const entry = registry.#createWrappedEntry(hookName, fn, meta, true);
-          const id = origOnce.call(this, hook, entry.wrappedFn);
+          const id = invokeOnce.call(this, hook, entry.wrappedFn);
           if (typeof id === "number") {
             entry.id = id;
             registry.#idToMeta.set(id, meta);
@@ -404,16 +431,23 @@ export class HookAttributionRegistry {
         const prevPending = registry.#pendingOnce;
         registry.#pendingOnce = {fn, meta};
         try {
-          const id = origOnce.call(this, hook, fn);
+          const id = invokeOnce.call(this, hook, fn);
           if (typeof id === "number") registry.#idToMeta.set(id, meta);
           return id;
         } finally {
           registry.#pendingOnce = prevPending;
         }
-      });
+      };
+      hooksObj.once = /** @type {(typeof Hooks)["once"]} */ (/** @type {unknown} */ (wrappedOnce));
     }
 
-    hooksObj.off = /** @type {HooksStatic["off"]} */ (/** @this {HooksStatic} */ function(hook, fnOrId) {
+    /**
+     * @this {typeof Hooks}
+     * @param {string} hook
+     * @param {number | ((...args: unknown[]) => unknown)} fnOrId
+     * @returns {void}
+     */
+    const wrappedOff = function(hook, fnOrId) {
       if (typeof fnOrId === "number") {
         const tracked = registry.#idToEntry.get(fnOrId);
         if (tracked) {
@@ -421,7 +455,7 @@ export class HookAttributionRegistry {
           registry.#idToEntry.delete(fnOrId);
         }
         registry.#idToMeta.delete(fnOrId);
-        return origOff.call(this, hook, fnOrId);
+        return invokeOff.call(this, hook, fnOrId);
       }
 
       if (typeof fnOrId === "function") {
@@ -432,15 +466,22 @@ export class HookAttributionRegistry {
             registry.#idToEntry.delete(swapped.id);
             registry.#idToMeta.delete(swapped.id);
           }
-          return origOff.call(this, hook, swapped.wrappedFn);
+          return invokeOff.call(this, hook, swapped.wrappedFn);
         }
       }
 
-      return origOff.call(this, hook, fnOrId);
-    });
+      return invokeOff.call(this, hook, fnOrId);
+    };
+    hooksObj.off = /** @type {(typeof Hooks)["off"]} */ (/** @type {unknown} */ (wrappedOff));
 
-    if (origCall) {
-      hooksObj.call = /** @type {HooksStatic["call"]} */ (/** @this {HooksStatic} */ function(hook, ...args) {
+    if (invokeCall) {
+      /**
+       * @this {typeof Hooks}
+       * @param {string} hook
+       * @param {...unknown} args
+       * @returns {boolean}
+       */
+      const wrappedCall = function(hook, ...args) {
         const hookName = String(hook);
         const callFrame = {hookName, interceptedByWrapper: false};
         registry.#callStack.push(callFrame);
@@ -453,7 +494,7 @@ export class HookAttributionRegistry {
           }
         }
         try {
-          const result = origCall.call(this, hook, ...args);
+          const result = invokeCall.call(this, hook, ...args);
           if (result === false && !callFrame.interceptedByWrapper) {
             registry.#emitEarlyInterception(hookName, args);
           }
@@ -468,7 +509,8 @@ export class HookAttributionRegistry {
             }
           }
         }
-      });
+      };
+      hooksObj.call = /** @type {(typeof Hooks)["call"]} */ (/** @type {unknown} */ (wrappedCall));
     }
 
     return this;

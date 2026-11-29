@@ -77,7 +77,7 @@ export function isCancelableHook(hookName) {
 }
 
 /** Key documents observed in the timeline; `ActorDelta` is excluded because synthetic Actor updates mirror it. */
-export const WATCHED_DOCUMENTS = Object.freeze([
+export const WATCHED_DOCUMENTS = Object.freeze(/** @type {const} */ ([
   "Actor",
   "Item",
   "ActiveEffect",
@@ -87,7 +87,7 @@ export const WATCHED_DOCUMENTS = Object.freeze([
   "Combatant",
   "ChatMessage",
   "Setting"
-]);
+]));
 
 /** Technical or redundant diff paths suppressed unless nothing else changed. */
 export const IGNORED_DIFF_PATHS = Object.freeze([

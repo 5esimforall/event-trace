@@ -32,27 +32,40 @@ const SKIP_SELF_MODULES = ["event-trace", "runtime-monitor"];
 let activeInstallation = null;
 
 /**
+ * @typedef {{
+ *   Hooks?: typeof Hooks,
+ *   game?: typeof game,
+ *   ui?: typeof ui,
+ *   canvas?: typeof canvas,
+ *   CONFIG?: typeof CONFIG,
+ *   CONST?: typeof CONST,
+ *   windowObj?: Window & typeof globalThis,
+ *   fromUuidSync?: typeof fromUuidSync
+ * }} RuntimeOverrides
+ */
+
+/**
  * Resolve runtime objects with explicit overrides for isolated testing.
- * @param {Record<string, any>} [overrides]
+ * @param {RuntimeOverrides} [overrides]
  */
 function resolveRuntime(overrides = {}) {
   return {
-    Hooks: overrides.Hooks ?? globalThis.Hooks,
-    game: overrides.game ?? globalThis.game,
-    ui: overrides.ui ?? globalThis.ui,
-    canvas: overrides.canvas ?? globalThis.canvas,
-    CONFIG: overrides.CONFIG ?? globalThis.CONFIG,
-    CONST: overrides.CONST ?? globalThis.CONST,
-    windowObj: overrides.windowObj ?? globalThis.window,
-    fromUuidSync: overrides.fromUuidSync ?? globalThis.fromUuidSync
+    Hooks: overrides.Hooks ?? (typeof Hooks !== "undefined" ? Hooks : undefined),
+    game: overrides.game ?? (typeof game !== "undefined" ? game : undefined),
+    ui: overrides.ui ?? (typeof ui !== "undefined" ? ui : undefined),
+    canvas: overrides.canvas ?? (typeof canvas !== "undefined" ? canvas : undefined),
+    CONFIG: overrides.CONFIG ?? (typeof CONFIG !== "undefined" ? CONFIG : undefined),
+    CONST: overrides.CONST ?? (typeof CONST !== "undefined" ? CONST : undefined),
+    windowObj: overrides.windowObj ?? (typeof window !== "undefined" ? window : undefined),
+    fromUuidSync: overrides.fromUuidSync ?? (typeof fromUuidSync !== "undefined" ? fromUuidSync : undefined)
   };
 }
 
 /**
  * Safely read an Event Trace client setting with fallback.
  * @template T
- * @param {any} gameObj
- * @param {string} key
+ * @param {typeof game | undefined} gameObj
+ * @param {foundry.helpers.ClientSettings.KeyFor<typeof MODULE_ID>} key
  * @param {T} fallback
  * @returns {T}
  */
@@ -67,7 +80,7 @@ function readSetting(gameObj, key, fallback) {
 
 /**
  * Build user metadata for local or remote operations.
- * @param {any} gameObj
+ * @param {typeof game | undefined} gameObj
  * @param {string | null | undefined} userId
  * @returns {import('../../types/api.d.ts').TraceUserInfo}
  */
@@ -93,8 +106,9 @@ function readSnapshotEnvironment(rt) {
   const g = rt.game;
   const roleNames = rt.CONST?.USER_ROLE_NAMES;
   const roleNum = g?.user?.role;
-  const userRole = (roleNames && typeof roleNum === "number" && roleNames[roleNum])
-    ? String(roleNames[roleNum])
+  const roleKey = typeof roleNum === "number" ? String(roleNum) : "";
+  const userRole = (roleNames && Object.hasOwn(roleNames, roleKey))
+    ? String(roleNames[/** @type {keyof typeof roleNames} */ (roleKey)])
     : (g?.user?.isGM ? "GAMEMASTER" : "PLAYER");
 
   /** @type {Array<{ id: string, title: string, version: string }>} */
@@ -129,15 +143,16 @@ function readSnapshotEnvironment(rt) {
 
 /**
  * Summarize database operation flags without leaking large objects.
- * @param {any} options
+ * @param {unknown} options
  * @returns {Record<string, boolean>}
  */
 function summarizeOptions(options) {
   /** @type {Record<string, boolean>} */
   const out = {};
   if (!options || typeof options !== "object") return out;
+  const obj = /** @type {Record<string, unknown>} */ (options);
   for (const key of ["diff", "recursive", "render", "noHook"]) {
-    if (typeof options[key] === "boolean") out[key] = options[key];
+    if (typeof obj[key] === "boolean") out[key] = obj[key];
   }
   return out;
 }
@@ -165,7 +180,7 @@ function buildDocumentSummary(action, docName, name, diffs, concealed) {
 
 /**
  * Resolve UUID keys used to cache/consume `before` values across normal and synthetic Token Actors.
- * @param {any} doc
+ * @param {import('../../types/internal.d.ts').FoundryDocumentLike | null | undefined} doc
  * @returns {string[]}
  */
 function documentCacheKeys(doc) {
@@ -176,7 +191,7 @@ function documentCacheKeys(doc) {
     doc.token?.actor?.uuid,
     doc.delta?.syntheticActor?.uuid
   ];
-  return keys.filter(k => typeof k === "string" && k.length > 0);
+  return keys.filter(/** @type {(k: unknown) => k is string} */ (k => typeof k === "string" && k.length > 0));
 }
 
 /**
@@ -205,7 +220,7 @@ function extractErrorInfo(err) {
 /**
  * Install Event Trace runtime hooks, wrappers, and public API.
  * Safe to call multiple times or with isolated test mocks.
- * @param {Record<string, any>} [runtimeOverrides]
+ * @param {RuntimeOverrides} [runtimeOverrides]
  * @returns {{ store: TraceStore, registry: HookAttributionRegistry, uninstall: () => void }}
  */
 export function installEventTrace(runtimeOverrides = {}) {
@@ -224,7 +239,7 @@ export function installEventTrace(runtimeOverrides = {}) {
     environment: () => readSnapshotEnvironment(rt)
   });
 
-  /** @type {Array<{ hook: string, id: number }>} */
+  /** @type {Array<{ hook: Hooks.HookName, id: number }>} */
   const hookIds = [];
   /** @type {Array<() => void>} */
   const cleanups = [];
@@ -267,13 +282,19 @@ export function installEventTrace(runtimeOverrides = {}) {
     onInterception: payload => {
       internalGuardDepth += 1;
       try {
-        const firstArg = /** @type {any} */ (payload.args?.[0]);
-        const secondArg = /** @type {any} */ (payload.args?.[1]);
+        const rawFirst = payload.args?.[0];
+        const rawSecond = payload.args?.[1];
+        const firstArg = rawFirst && typeof rawFirst === "object"
+          ? /** @type {import('../../types/internal.d.ts').FoundryDocumentLike} */ (rawFirst)
+          : null;
+        const secondArg = rawSecond && typeof rawSecond === "object"
+          ? /** @type {import('../../types/internal.d.ts').FoundryDocumentLike} */ (rawSecond)
+          : null;
         const isGM = Boolean(rt.game?.user?.isGM);
         let targetUuid = typeof firstArg?.uuid === "string" ? firstArg.uuid : undefined;
         let targetName = typeof firstArg?.name === "string" ? firstArg.name : undefined;
 
-        if (firstArg && typeof firstArg === "object" && ("visible" in firstArg || "hidden" in firstArg || "isSecret" in firstArg)) {
+        if (firstArg && ("visible" in firstArg || "hidden" in firstArg || "isSecret" in firstArg)) {
           const vis = checkDocumentVisibility(firstArg, {
             isGM,
             userId: rt.game?.user?.id ?? null
@@ -282,7 +303,7 @@ export function installEventTrace(runtimeOverrides = {}) {
             targetUuid = undefined;
             targetName = "[hidden]";
           }
-        } else if (!targetUuid && secondArg?.uuid && typeof secondArg.uuid === "string") {
+        } else if (!targetUuid && typeof secondArg?.uuid === "string") {
           targetUuid = secondArg.uuid;
         }
 
@@ -336,15 +357,22 @@ export function installEventTrace(runtimeOverrides = {}) {
 
   /**
    * Register a hook and track its ID for clean uninstall.
-   * @param {string} hook
-   * @param {(...args: any[]) => any} fn
-   * @param {{ once?: boolean }} [opts]
+   * @template {Hooks.HookName} K
+   * @param {K} hook
+   * @param {Hooks.Function<K>} fn
+   * @param {Hooks.OnOptions} [opts]
    */
   const registerHook = (hook, fn, opts) => {
     if (!rt.Hooks || typeof rt.Hooks.on !== "function") return;
-    const id = opts?.once && typeof rt.Hooks.once === "function"
-      ? rt.Hooks.once(hook, fn)
-      : rt.Hooks.on(hook, fn, opts);
+    const invokeOn = /** @type {(this: typeof Hooks, hook: K, fn: Hooks.Function<K>, options?: Hooks.OnOptions) => number} */ (
+      rt.Hooks.on
+    );
+    const invokeOnce = typeof rt.Hooks.once === "function"
+      ? /** @type {(this: typeof Hooks, hook: K, fn: Hooks.Function<K>) => number} */ (rt.Hooks.once)
+      : null;
+    const id = opts?.once && invokeOnce
+      ? invokeOnce.call(rt.Hooks, hook, fn)
+      : invokeOn.call(rt.Hooks, hook, fn, opts);
     if (typeof id === "number") hookIds.push({hook, id});
   };
 
@@ -445,8 +473,19 @@ export function installEventTrace(runtimeOverrides = {}) {
    */
   const attachSocketBeforeCache = () => {
     if (socketListener || typeof rt.game?.socket?.prependAny !== "function") return;
-    socketListener = (/** @type {string} */ event, /** @type {any} */ response) => {
-      if (event !== "modifyDocument" || !response || response.action !== "update") return;
+    /**
+     * @param {string} event
+     * @param {unknown} [rawResponse]
+     */
+    const listener = (event, rawResponse) => {
+      const response = /** @type {{
+       *   action?: string,
+       *   userId?: string,
+       *   type?: string,
+       *   result?: Array<Record<string, unknown> & { _id?: string }>,
+       *   operation?: { syntheticActorUpdate?: boolean, parentUuid?: string }
+       * } | null | undefined} */ (rawResponse);
+      if (event !== "modifyDocument" || !response || typeof response !== "object" || response.action !== "update") return;
       if (response.userId && response.userId === rt.game?.user?.id) return;
 
       internalGuardDepth += 1;
@@ -456,15 +495,16 @@ export function installEventTrace(runtimeOverrides = {}) {
         if (!results.length) return;
 
         if (type === "ActorDelta" && response.operation?.syntheticActorUpdate && response.operation?.parentUuid) {
+          const parentUuid = String(response.operation.parentUuid);
           const tokenDoc = typeof rt.fromUuidSync === "function"
-            ? rt.fromUuidSync(response.operation.parentUuid)
+            ? /** @type {TokenDocument.Implementation | null} */ (rt.fromUuidSync(parentUuid))
             : null;
           const actorDoc = tokenDoc?.actor ?? tokenDoc?.delta?.syntheticActor ?? null;
           if (actorDoc) {
             for (const change of results) {
               const beforeMap = collectBeforeValues(actorDoc._source ?? actorDoc, change);
               store.cacheBefore(
-                [actorDoc.uuid, tokenDoc?.delta?.uuid].filter(Boolean),
+                [actorDoc.uuid, tokenDoc?.delta?.uuid].filter(/** @type {(k: unknown) => k is string} */ (k => typeof k === "string" && k.length > 0)),
                 beforeMap
               );
             }
@@ -472,13 +512,19 @@ export function installEventTrace(runtimeOverrides = {}) {
           return;
         }
 
-        if (!WATCHED_DOCUMENTS.includes(/** @type {any} */ (type))) return;
+        if (!/** @type {readonly string[]} */ (WATCHED_DOCUMENTS).includes(type)) return;
+        /** @type {{ get?: (id: string, opts?: { strict?: boolean }) => import('../../types/internal.d.ts').FoundryDocumentLike | undefined } | null} */
         let collection = null;
         if (response.operation?.parentUuid && typeof rt.fromUuidSync === "function") {
-          const parent = rt.fromUuidSync(response.operation.parentUuid);
-          collection = parent?.getEmbeddedCollection?.(type) ?? null;
+          const parent = rt.fromUuidSync(String(response.operation.parentUuid));
+          const withEmbedded = /** @type {{ getEmbeddedCollection?: (name: string) => typeof collection } | null} */ (
+            /** @type {unknown} */ (parent)
+          );
+          collection = typeof withEmbedded?.getEmbeddedCollection === "function"
+            ? (withEmbedded.getEmbeddedCollection(type) ?? null)
+            : null;
         } else {
-          collection = rt.game?.collections?.get?.(type) ?? null;
+          collection = /** @type {typeof collection} */ (rt.game?.collections?.get?.(type) ?? null);
         }
         if (!collection?.get) return;
 
@@ -495,7 +541,8 @@ export function installEventTrace(runtimeOverrides = {}) {
       }
     };
 
-    rt.game.socket.prependAny(socketListener);
+    socketListener = listener;
+    rt.game.socket.prependAny(listener);
     cleanups.push(() => {
       if (socketListener && typeof rt.game?.socket?.offAny === "function") {
         rt.game.socket.offAny(socketListener);
@@ -604,19 +651,22 @@ export function installEventTrace(runtimeOverrides = {}) {
   }, {once: true});
 
   // Runtime errors: Foundry `Hooks.on("error")`, `window` JS errors, and unhandled rejections.
-  registerHook("error", (/** @type {string} */ location, /** @type {unknown} */ error, /** @type {any} */ data) => {
+  registerHook("error", (location, error, data) => {
     if (inErrorCapture) return;
     inErrorCapture = true;
     internalGuardDepth += 1;
     try {
       const {message, stack} = extractErrorInfo(error);
-      const attr = (data?.fn ? registry.getAttribution(data.fn) : null)
+      const errData = data ?? {};
+      const fn = typeof errData.fn === "function" ? errData.fn : null;
+      const hookName = typeof errData.hook === "string" ? errData.hook : undefined;
+      const attr = (fn ? registry.getAttribution(fn) : null)
         ?? registry.currentAttribution()
-        ?? parseStackAttribution(stack, {hookName: data?.hook});
+        ?? parseStackAttribution(stack, {hookName});
       const isGM = Boolean(rt.game?.user?.isGM);
-      const contextUuid = typeof data?.uuid === "string"
-        ? data.uuid
-        : (typeof data?.id === "string" ? data.id : undefined);
+      const contextUuid = typeof errData.uuid === "string"
+        ? errData.uuid
+        : (typeof errData.id === "string" ? errData.id : undefined);
 
       store.recordEvent({
         kind: "error",
@@ -633,7 +683,7 @@ export function installEventTrace(runtimeOverrides = {}) {
           message,
           stackLines: stack ? stack.split(/\r?\n/).map(s => s.trim()).filter(Boolean).slice(0, 8) : [],
           ...(contextUuid ? {contextUuid} : {}),
-          ...(data?.hook ? {contextHook: String(data.hook)} : {})
+          ...(hookName ? {contextHook: hookName} : {})
         }
       }, {allowTimeWindow: false});
     } catch {
@@ -645,7 +695,8 @@ export function installEventTrace(runtimeOverrides = {}) {
   });
 
   if (rt.windowObj && typeof rt.windowObj.addEventListener === "function") {
-    const onWindowError = (/** @type {any} */ event) => {
+    /** @param {ErrorEvent} event */
+    const onWindowError = event => {
       // Ignore static resource element failures (IMG/SCRIPT/LINK/AUDIO/VIDEO); Runtime Monitor handles those.
       if (event?.target && event.target !== rt.windowObj) return;
       if (!(event?.error instanceof Error) && !event?.filename) return;
@@ -688,7 +739,8 @@ export function installEventTrace(runtimeOverrides = {}) {
       }
     };
 
-    const onUnhandledRejection = (/** @type {any} */ event) => {
+    /** @param {PromiseRejectionEvent} event */
+    const onUnhandledRejection = event => {
       if (inErrorCapture) return;
       inErrorCapture = true;
       internalGuardDepth += 1;
@@ -766,8 +818,8 @@ export function installEventTrace(runtimeOverrides = {}) {
     });
 
     for (const action of /** @type {const} */ (["create", "update", "delete"])) {
-      const hookName = `${action}${docName}`;
-      registerHook(hookName, (/** @type {any} */ doc, /** @type {any} */ arg2, /** @type {any} */ arg3, /** @type {any} */ arg4) => {
+      const hookName = /** @type {`${typeof action}${typeof docName}`} */ (`${action}${docName}`);
+      registerHook(hookName, (/** @type {any} */ doc, /** @type {any} */ arg2, /** @type {any} */ arg3, /** @type {any} */ arg4 = undefined) => {
         if (docName === "Setting" && !readSetting(rt.game, SETTINGS.CAPTURE_SETTINGS, true)) return;
 
         // Note Foundry's `delete*` signature omits `change`: `(doc, options, userId)`!
@@ -883,7 +935,7 @@ export function installEventTrace(runtimeOverrides = {}) {
   }
 
   // Client-scoped settings change hook.
-  registerHook("clientSettingChanged", (/** @type {string} */ key, /** @type {unknown} */ value, /** @type {any} */ options) => {
+  registerHook("clientSettingChanged", (key, value, options) => {
     if (!readSetting(rt.game, SETTINGS.CAPTURE_SETTINGS, true)) return;
     const g = rt.game;
     const isGM = Boolean(g?.user?.isGM);
@@ -918,35 +970,35 @@ export function installEventTrace(runtimeOverrides = {}) {
   });
 
   // Native context menu integrations (ChatLog, ActorDirectory, CombatTracker).
-  registerHook("getChatMessageContextOptions", (/** @type {any} */ _app, /** @type {any[]} */ options) => {
+  registerHook("getChatMessageContextOptions", (_app, options) => {
     options.push({
       name: "EVENTTRACE.Context.ViewMessageEvents",
       icon: '<i class="fa-solid fa-clock-rotate-left"></i>',
-      condition: (/** @type {HTMLElement} */ li) => {
+      condition: li => {
         const messageId = li?.dataset?.messageId;
         if (!messageId) return false;
         const msg = rt.game?.messages?.get?.(messageId);
         if (msg) return msg.visible !== false;
         return store.hasEventsFor({messageId});
       },
-      callback: (/** @type {HTMLElement} */ li) => {
+      callback: li => {
         const messageId = li?.dataset?.messageId;
         if (messageId) void openTraceWindow({messageId}, {store});
       }
     });
   });
 
-  registerHook("getActorContextOptions", (/** @type {any} */ _app, /** @type {any[]} */ options) => {
+  registerHook("getActorContextOptions", (_app, options) => {
     options.push({
       name: "EVENTTRACE.Context.ViewDocumentTimeline",
       icon: '<i class="fa-solid fa-clock-rotate-left"></i>',
-      condition: (/** @type {HTMLElement} */ li) => {
+      condition: li => {
         const entry = /** @type {HTMLElement | null} */ (li?.closest?.("[data-entry-id]"));
         const entryId = entry?.dataset?.entryId ?? li?.dataset?.entryId;
         const actor = entryId ? rt.game?.actors?.get?.(entryId) : null;
         return Boolean(actor && actor.visible !== false && actor.uuid);
       },
-      callback: (/** @type {HTMLElement} */ li) => {
+      callback: li => {
         const entry = /** @type {HTMLElement | null} */ (li?.closest?.("[data-entry-id]"));
         const entryId = entry?.dataset?.entryId ?? li?.dataset?.entryId;
         const uuid = entryId ? rt.game?.actors?.get?.(entryId)?.uuid : null;
@@ -955,18 +1007,18 @@ export function installEventTrace(runtimeOverrides = {}) {
     });
   });
 
-  registerHook("getCombatTrackerContextOptions", (/** @type {any} */ app, /** @type {any[]} */ options) => {
+  registerHook("getCombatTrackerContextOptions", (app, options) => {
     options.push({
       name: "EVENTTRACE.Context.ViewDocumentTimeline",
       icon: '<i class="fa-solid fa-clock-rotate-left"></i>',
-      condition: (/** @type {HTMLElement} */ li) => {
+      condition: li => {
         const combatantId = li?.dataset?.combatantId;
         if (!combatantId) return false;
         const combat = app?.viewed ?? rt.ui?.combat?.viewed ?? null;
         const combatant = combat?.combatants?.get?.(combatantId);
         return Boolean(combatant && combatant.visible !== false && (combatant.actor?.uuid || combatant.uuid));
       },
-      callback: (/** @type {HTMLElement} */ li) => {
+      callback: li => {
         const combatantId = li?.dataset?.combatantId;
         if (!combatantId) return;
         const combat = app?.viewed ?? rt.ui?.combat?.viewed ?? null;
@@ -978,9 +1030,12 @@ export function installEventTrace(runtimeOverrides = {}) {
   });
 
   const uninstall = () => {
+    const invokeOff = typeof rt.Hooks?.off === "function"
+      ? /** @type {(hook: Hooks.HookName, id: number) => void} */ (rt.Hooks.off)
+      : null;
     for (const {hook, id} of hookIds) {
       try {
-        rt.Hooks?.off?.(hook, id);
+        invokeOff?.call(rt.Hooks, hook, id);
       } catch {
         // Ignore teardown failures on mock Hooks.
       }
@@ -1007,6 +1062,6 @@ export function uninstallEventTrace() {
 }
 
 // Install immediately at module top-level so `Hooks.on` attribution runs before other modules' `init`.
-if (typeof globalThis.Hooks?.on === "function") {
+if (typeof Hooks !== "undefined" && typeof Hooks?.on === "function") {
   installEventTrace();
 }

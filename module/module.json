@@ -2,7 +2,7 @@
   "id": "event-trace",
   "title": "Event Trace · 事件追踪",
   "description": "Read-only runtime event ledger for Foundry VTT V13: field-level document diffs, action grouping, notification history, silent hook interceptions, local error attribution, and JSON snapshot export.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "compatibility": {
     "minimum": "13",
     "verified": "13.351",

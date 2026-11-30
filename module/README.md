@@ -43,6 +43,10 @@ Event Trace 是面向 Foundry VTT V13 的只读运行时事件观察工具：自
 
 ## 版本记录
 
+### 0.1.1
+
+- 接入 `pnpm`、`fvtt-types-v13` 与全量 `@ts-check` 静态类型检查，并统一使用更安全的 Foundry 全局对象访问检查。
+
 ### 0.1.0
 
 - 初始发布：支持 Foundry VTT V13.351 文档差异时间线、动作归组、通知去重、可取消钩子拦截归因、本机异常捕获、多维筛选与 `schemaVersion: 1` JSON 快照导出。

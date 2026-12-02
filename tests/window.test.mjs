@@ -346,3 +346,84 @@ test("TraceWindow conditionally shows peer jump buttons for chat-lens, rule-lens
   await controlledWin.close();
   await winPartialChat.close();
 });
+
+test("TraceWindow preserves timeline and detail scroll positions across row selection and live updates", async () => {
+  document.body.replaceChildren();
+  const store = new TraceStore();
+  const ev1 = store.recordEvent({
+    kind: "document",
+    attribution: {sourceType: "module", packageId: "mod-a", label: "mod-a", confidence: "exact"},
+    target: {type: "document", uuid: "Actor.1"},
+    summary: "Actor Alpha update",
+    detail: {action: "update", documentName: "Actor", uuid: "Actor.1", diffs: []}
+  });
+  const ev2 = store.recordEvent({
+    kind: "error",
+    attribution: {sourceType: "module", packageId: "mod-b", label: "mod-b", hookName: "updateActor", confidence: "exact"},
+    summary: "ReferenceError: alpha",
+    detail: {origin: "hooks", location: "Hooks.#call", message: "boom", stackLines: ["at mod-b.mjs:10"]}
+  });
+
+  const win = await openTraceWindow(undefined, {store});
+  const timeline = win.element.querySelector(".et-timeline");
+  const detail = win.element.querySelector(".et-detail");
+  assert.ok(timeline && detail);
+
+  let timelineRebuilds = 0;
+  const origTimelineReplace = timeline.replaceChildren.bind(timeline);
+  timeline.replaceChildren = (...nodes) => {
+    timelineRebuilds += 1;
+    timeline.scrollTop = 0;
+    return origTimelineReplace(...nodes);
+  };
+  const origDetailReplace = detail.replaceChildren.bind(detail);
+  detail.replaceChildren = (...nodes) => {
+    detail.scrollTop = 0;
+    return origDetailReplace(...nodes);
+  };
+
+  timeline.scrollTop = 280;
+  const row1Before = timeline.querySelector(`[data-trace-event-id="${ev1.id}"]`);
+  assert.ok(row1Before);
+  row1Before.click();
+  assert.equal(timelineRebuilds, 0);
+  assert.equal(timeline.querySelector(`[data-trace-event-id="${ev1.id}"]`), row1Before);
+  assert.equal(timeline.scrollTop, 280);
+  assert.equal(detail.hidden, false);
+
+  // Switching to a different event keeps timeline DOM/scroll untouched and resets detail scroll.
+  detail.scrollTop = 140;
+  const row2 = timeline.querySelector(`[data-trace-event-id="${ev2.id}"]`);
+  assert.ok(row2);
+  row2.click();
+  assert.equal(timelineRebuilds, 0);
+  assert.equal(timeline.scrollTop, 280);
+  assert.equal(detail.scrollTop, 0);
+
+  // Closing detail keeps timeline DOM/scroll untouched.
+  detail.scrollTop = 90;
+  detail.querySelector('[data-trace-action="close-detail"]').click();
+  assert.equal(timelineRebuilds, 0);
+  assert.equal(timeline.scrollTop, 280);
+  assert.equal(detail.hidden, true);
+
+  // Keyboard selection selects without rebuilding timeline, then live refresh preserves both scroll positions & focus.
+  row1Before.focus();
+  row1Before.dispatchEvent(new KeyboardEvent("keydown", {key: "Enter", bubbles: true, cancelable: true}));
+  assert.equal(timelineRebuilds, 0);
+  assert.equal(win.selectedEventId, ev1.id);
+  detail.scrollTop = 140;
+
+  store.recordNotification({level: "info", text: "Live trace tick"});
+  await new Promise(resolve => setTimeout(resolve, 140));
+  assert.ok(timelineRebuilds >= 1);
+  assert.equal(timeline.scrollTop, 280);
+  assert.equal(detail.scrollTop, 140);
+  assert.equal(document.activeElement?.getAttribute("data-trace-event-id"), ev1.id);
+
+  // Changing kind filter or search query resets timeline scroll to top.
+  win.element.querySelector('[data-trace-kind="error"]').click();
+  assert.equal(timeline.scrollTop, 0);
+
+  await win.close();
+});

@@ -257,6 +257,8 @@ export class TraceWindow extends ApplicationV2Base {
   #filter = {};
   /** @type {string | null} */
   #selectedEventId = null;
+  /** @type {string | null} */
+  #renderedDetailEventId = null;
   /** @type {Set<string>} */
   #expandedGroups = new Set();
   /** @type {(() => void) | null} */
@@ -326,7 +328,7 @@ export class TraceWindow extends ApplicationV2Base {
     this.#filter = normalizeFilter(rawFilter);
     this.#syncFilterInputs();
     if (this.rendered && this.#els) {
-      this.#refreshAll();
+      this.#refreshAll({resetTimelineScroll: true});
     }
   }
 
@@ -395,6 +397,7 @@ export class TraceWindow extends ApplicationV2Base {
     this.#unsubscribe = null;
     this.#store.setWindowOpen(false);
     this.#els = null;
+    this.#renderedDetailEventId = null;
     if (activeWindow === this) activeWindow = null;
   }
 
@@ -525,7 +528,7 @@ export class TraceWindow extends ApplicationV2Base {
       if (nextQuery) this.#filter.query = nextQuery;
       else delete this.#filter.query;
       els.clearQuery.hidden = !els.search.value;
-      this.#refreshAll();
+      this.#refreshAll({resetTimelineScroll: true});
     });
 
     els.search.addEventListener("keydown", (/** @type {KeyboardEvent} */ event) => {
@@ -535,7 +538,7 @@ export class TraceWindow extends ApplicationV2Base {
         els.search.value = "";
         delete this.#filter.query;
         els.clearQuery.hidden = true;
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
       }
     });
 
@@ -543,7 +546,7 @@ export class TraceWindow extends ApplicationV2Base {
       const val = els.moduleSelect.value;
       if (val) this.#filter.moduleId = val;
       else delete this.#filter.moduleId;
-      this.#refreshAll();
+      this.#refreshAll({resetTimelineScroll: true});
     });
 
     els.shell.addEventListener("toggle", (/** @type {Event} */ event) => {
@@ -568,7 +571,7 @@ export class TraceWindow extends ApplicationV2Base {
         else if (kind && /** @type {readonly string[]} */ (EVENT_KINDS).includes(kind)) {
           this.#filter.kind = /** @type {import('../../types/api.d.ts').EventKind} */ (kind);
         }
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         return;
       }
 
@@ -579,7 +582,7 @@ export class TraceWindow extends ApplicationV2Base {
         );
         if (key) delete this.#filter[key];
         this.#syncFilterInputs();
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         return;
       }
 
@@ -592,8 +595,7 @@ export class TraceWindow extends ApplicationV2Base {
       const eventRow = /** @type {HTMLElement | null} */ (target.closest("[data-trace-event-id]"));
       if (eventRow && !target.closest("summary")) {
         const id = eventRow.dataset.traceEventId ?? null;
-        this.#selectedEventId = this.#selectedEventId === id ? null : id;
-        this.#refreshAll();
+        this.#selectEvent(this.#selectedEventId === id ? null : id);
       }
     });
 
@@ -605,8 +607,7 @@ export class TraceWindow extends ApplicationV2Base {
       if (!eventRow) return;
       event.preventDefault();
       const id = eventRow.dataset.traceEventId ?? null;
-      this.#selectedEventId = this.#selectedEventId === id ? null : id;
-      this.#refreshAll();
+      this.#selectEvent(this.#selectedEventId === id ? null : id);
     });
   }
 
@@ -620,7 +621,7 @@ export class TraceWindow extends ApplicationV2Base {
         const selected = this.#env.getSelectedTarget();
         if (selected?.uuid) {
           this.#filter.uuid = selected.uuid;
-          this.#refreshAll();
+          this.#refreshAll({resetTimelineScroll: true});
         }
         break;
       }
@@ -628,20 +629,20 @@ export class TraceWindow extends ApplicationV2Base {
         delete this.#filter.query;
         if (this.#els?.search) this.#els.search.value = "";
         if (this.#els?.clearQuery) this.#els.clearQuery.hidden = true;
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         break;
       }
       case "reset-filters": {
         this.#filter = {};
         this.#syncFilterInputs();
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         break;
       }
       case "clear-store": {
         this.#selectedEventId = null;
         this.#expandedGroups.clear();
         this.#store.clear();
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         break;
       }
       case "export-snapshot": {
@@ -649,8 +650,7 @@ export class TraceWindow extends ApplicationV2Base {
         break;
       }
       case "close-detail": {
-        this.#selectedEventId = null;
-        this.#refreshAll();
+        this.#selectEvent(null);
         break;
       }
       case "open-sheet": {
@@ -710,7 +710,7 @@ export class TraceWindow extends ApplicationV2Base {
         const messageId = actionEl.dataset.traceMessageId;
         if (uuid) this.#filter.uuid = uuid;
         else if (messageId) this.#filter.messageId = messageId;
-        this.#refreshAll();
+        this.#refreshAll({resetTimelineScroll: true});
         break;
       }
       case "filter-module": {
@@ -718,7 +718,7 @@ export class TraceWindow extends ApplicationV2Base {
         if (moduleId) {
           this.#filter.moduleId = moduleId;
           this.#syncFilterInputs();
-          this.#refreshAll();
+          this.#refreshAll({resetTimelineScroll: true});
         }
         break;
       }
@@ -761,7 +761,38 @@ export class TraceWindow extends ApplicationV2Base {
     return all.find(ev => ev.id === this.#selectedEventId) ?? null;
   }
 
-  #refreshAll() {
+  /**
+   * Update timeline selection in place without rebuilding the list DOM, then refresh the detail pane.
+   * @param {string | null} eventId
+   */
+  #selectEvent(eventId) {
+    this.#selectedEventId = eventId;
+    this.#syncTimelineSelection();
+    const filteredEvents = this.#store.getEvents(this.#filter);
+    this.#refreshDetail(filteredEvents);
+  }
+
+  #syncTimelineSelection() {
+    const timeline = this.#els?.timeline;
+    if (!timeline) return;
+    for (const row of /** @type {NodeListOf<HTMLElement>} */ (timeline.querySelectorAll("[data-trace-event-id]"))) {
+      const isSelected = Boolean(this.#selectedEventId && row.dataset.traceEventId === this.#selectedEventId);
+      row.classList.toggle("is-selected", isSelected);
+      row.setAttribute("aria-pressed", String(isSelected));
+      if (isSelected) {
+        const details = /** @type {HTMLDetailsElement | null} */ (row.closest("details.et-group"));
+        if (details && !details.open) {
+          details.open = true;
+          if (details.dataset.traceGroup) this.#expandedGroups.add(details.dataset.traceGroup);
+        }
+      }
+    }
+  }
+
+  /**
+   * @param {{ resetTimelineScroll?: boolean }} [options]
+   */
+  #refreshAll({resetTimelineScroll = false} = {}) {
     const els = this.#els;
     if (!els) return;
     this.#renderCount += 1;
@@ -775,7 +806,7 @@ export class TraceWindow extends ApplicationV2Base {
     this.#refreshKindBar(facetCounts);
     this.#refreshModuleOptions();
     this.#refreshStatusBar(filteredEvents.length, allEvents.length, groups.length);
-    this.#refreshTimeline(sections, allEvents.length);
+    this.#refreshTimeline(sections, allEvents.length, {resetScroll: resetTimelineScroll});
     this.#refreshDetail(filteredEvents);
   }
 
@@ -858,10 +889,19 @@ export class TraceWindow extends ApplicationV2Base {
   /**
    * @param {import('../../types/internal.d.ts').TraceTimelineSection[]} sections
    * @param {number} totalInStore
+   * @param {{ resetScroll?: boolean }} [options]
    */
-  #refreshTimeline(sections, totalInStore) {
+  #refreshTimeline(sections, totalInStore, {resetScroll = false} = {}) {
     const els = this.#els;
     if (!els) return;
+
+    const prevScrollTop = resetScroll ? 0 : els.timeline.scrollTop;
+    const activeEl = typeof HTMLElement !== "undefined" && globalThis.document?.activeElement instanceof HTMLElement
+      ? globalThis.document.activeElement
+      : null;
+    const focusedId = !resetScroll && activeEl && els.timeline.contains(activeEl)
+      ? (activeEl.closest("[data-trace-event-id]")?.getAttribute("data-trace-event-id") ?? null)
+      : null;
 
     if (!sections.length) {
       const empty = el("div", "et-empty");
@@ -878,6 +918,7 @@ export class TraceWindow extends ApplicationV2Base {
         empty.append(reset);
       }
       els.timeline.replaceChildren(empty);
+      els.timeline.scrollTop = 0;
       return;
     }
 
@@ -906,6 +947,14 @@ export class TraceWindow extends ApplicationV2Base {
     }
 
     els.timeline.replaceChildren(fragment);
+    els.timeline.scrollTop = prevScrollTop;
+    if (focusedId) {
+      const escape = (/** @type {string} */ v) => String(v).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+      const nextFocused = /** @type {HTMLElement | null} */ (
+        els.timeline.querySelector(`[data-trace-event-id="${escape(focusedId)}"]`)
+      );
+      nextFocused?.focus({preventScroll: true});
+    }
   }
 
   /**
@@ -992,11 +1041,16 @@ export class TraceWindow extends ApplicationV2Base {
 
     const ev = filteredEvents.find(item => item.id === this.#selectedEventId) ?? null;
     if (!ev) {
+      this.#renderedDetailEventId = null;
       els.workspace.classList.remove("has-selection");
       els.detail.hidden = true;
+      els.detail.scrollTop = 0;
       els.detail.replaceChildren();
       return;
     }
+
+    const sameEvent = this.#renderedDetailEventId === ev.id;
+    const prevDetailScroll = sameEvent ? els.detail.scrollTop : 0;
 
     els.workspace.classList.add("has-selection");
     els.detail.hidden = false;
@@ -1056,6 +1110,8 @@ export class TraceWindow extends ApplicationV2Base {
     this.#renderDetailActions(ev, actions, t);
 
     els.detail.replaceChildren(header, metaList, body, actions);
+    els.detail.scrollTop = prevDetailScroll;
+    this.#renderedDetailEventId = ev.id;
   }
 
   /**

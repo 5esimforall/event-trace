@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm test
+      - name: Validate manifest and tag
+        id: meta
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+          GITHUB_REF_TYPE: ${{ github.ref_type }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const manifest = JSON.parse(fs.readFileSync("module/module.json", "utf8"));
+          const expectedTag = `v${manifest.version}`;
+          if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== expectedTag) {
+            throw new Error(`Tag mismatch: pushed ${process.env.GITHUB_REF_NAME}, expected ${expectedTag}`);
+          }
+          const repo = process.env.GITHUB_REPO;
+          const expectedManifest = `https://github.com/${repo}/releases/latest/download/module.json`;
+          const expectedDownload = `https://github.com/${repo}/releases/download/${expectedTag}/${manifest.id}-v${manifest.version}.zip`;
+          if (manifest.manifest !== expectedManifest) {
+            throw new Error(`manifest mismatch: got ${manifest.manifest}, expected ${expectedManifest}`);
+          }
+          if (manifest.download !== expectedDownload) {
+            throw new Error(`download mismatch: got ${manifest.download}, expected ${expectedDownload}`);
+          }
+          const out = [
+            `tag=${expectedTag}`,
+            `zip_path=dist/${manifest.id}-v${manifest.version}.zip`,
+            `module_id=${manifest.id}`,
+          ].join("\n") + "\n";
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, out);
+          '
+      - run: pnpm run package
+      - name: Verify ZIP manifest parity
+        env:
+          ZIP_PATH: ${{ steps.meta.outputs.zip_path }}
+          MODULE_ID: ${{ steps.meta.outputs.module_id }}
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const raw = fs.readFileSync("module/module.json");
+          const zipped = execFileSync("unzip", ["-p", process.env.ZIP_PATH, `${process.env.MODULE_ID}/module.json`]);
+          if (!raw.equals(zipped)) {
+            throw new Error(`Zipped ${process.env.MODULE_ID}/module.json differs byte-for-byte from module/module.json`);
+          }
+          '
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          ZIP_PATH: ${{ steps.meta.outputs.zip_path }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ZIP_PATH" module/module.json --clobber
+          else
+            gh release create "$TAG" "$ZIP_PATH" module/module.json --title "$TAG" --generate-notes
+          fi

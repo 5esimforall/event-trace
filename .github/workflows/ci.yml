@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm test
+      - run: pnpm run package
+      - name: Verify package and manifest URLs
+        env:
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          node -e '
+          const fs = require("node:fs");
+          const { execFileSync } = require("node:child_process");
+          const raw = fs.readFileSync("module/module.json");
+          const manifest = JSON.parse(raw.toString("utf8"));
+          const repo = process.env.GITHUB_REPO;
+          const expectedManifest = `https://github.com/${repo}/releases/latest/download/module.json`;
+          const expectedDownload = `https://github.com/${repo}/releases/download/v${manifest.version}/${manifest.id}-v${manifest.version}.zip`;
+          if (manifest.manifest !== expectedManifest) {
+            throw new Error(`manifest mismatch: got ${manifest.manifest}, expected ${expectedManifest}`);
+          }
+          if (manifest.download !== expectedDownload) {
+            throw new Error(`download mismatch: got ${manifest.download}, expected ${expectedDownload}`);
+          }
+          const zipPath = `dist/${manifest.id}-v${manifest.version}.zip`;
+          const zipped = execFileSync("unzip", ["-p", zipPath, `${manifest.id}/module.json`]);
+          if (!raw.equals(zipped)) {
+            throw new Error(`Zipped ${manifest.id}/module.json differs byte-for-byte from module/module.json`);
+          }
+          '

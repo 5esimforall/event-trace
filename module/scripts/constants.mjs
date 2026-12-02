@@ -4,7 +4,7 @@
  */
 
 export const MODULE_ID = "event-trace";
-export const MODULE_VERSION = "0.1.1";
+export const MODULE_VERSION = "0.1.2";
 export const LOCALE_PREFIX = "EVENTTRACE.";
 export const SCHEMA_VERSION = 1;
 
